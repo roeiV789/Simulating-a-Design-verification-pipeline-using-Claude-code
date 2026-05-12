@@ -1,0 +1,130 @@
+{
+  "module": "simple_alu",
+  "source_file": "alu.sv",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "default": "8",
+      "description": "Bit width of the input operands (a, b) and the result output. Applies uniformly to all data ports."
+    }
+  ],
+  "ports": [
+    {
+      "name": "a",
+      "direction": "input",
+      "width": "WIDTH",
+      "description": "First unsigned operand. Used as the left-hand side in all arithmetic, logical, and comparison operations."
+    },
+    {
+      "name": "b",
+      "direction": "input",
+      "width": "WIDTH",
+      "description": "Second unsigned operand. Used as the right-hand side in all arithmetic, logical, and comparison operations."
+    },
+    {
+      "name": "op",
+      "direction": "input",
+      "width": "3",
+      "description": "3-bit operation select code. Encodes one of six defined operations (ADD, SUB, AND, OR, XOR, SLT). Codes 3'b110 and 3'b111 are undefined and map to the default (zero result) case."
+    },
+    {
+      "name": "result",
+      "direction": "output",
+      "width": "WIDTH",
+      "description": "Combinational result of the selected operation on operands a and b. Driven to all-zeros for undefined op codes."
+    },
+    {
+      "name": "zero",
+      "direction": "output",
+      "width": "1",
+      "description": "Asserted (logic 1) when result is exactly zero. Deasserted otherwise. Reflects the combinational value of result, including the zero result produced by undefined op codes."
+    },
+    {
+      "name": "overflow",
+      "direction": "output",
+      "width": "1",
+      "description": "Unsigned addition overflow flag. Asserted when op is ADD (3'b000) and the result is numerically less than operand a, indicating that the addition wrapped around the WIDTH-bit boundary. Deasserted for all other operations."
+    }
+  ],
+  "clocking": {
+    "active_edge": "none — combinational",
+    "reset_signal": "none",
+    "reset_polarity": "none",
+    "reset_type": "none"
+  },
+  "operations": [
+    {
+      "op_code": "3'b000",
+      "mnemonic": "ADD",
+      "description": "Unsigned addition: result = a + b. Result is WIDTH bits wide and wraps on overflow. The overflow flag is active only for this operation."
+    },
+    {
+      "op_code": "3'b001",
+      "mnemonic": "SUB",
+      "description": "Unsigned subtraction: result = a - b. Result is WIDTH bits wide and wraps (two's-complement modular behavior) when b > a. No underflow/borrow flag is generated."
+    },
+    {
+      "op_code": "3'b010",
+      "mnemonic": "AND",
+      "description": "Bitwise AND: result = a & b. Each output bit is the logical AND of the corresponding input bits."
+    },
+    {
+      "op_code": "3'b011",
+      "mnemonic": "OR",
+      "description": "Bitwise OR: result = a | b. Each output bit is the logical OR of the corresponding input bits."
+    },
+    {
+      "op_code": "3'b100",
+      "mnemonic": "XOR",
+      "description": "Bitwise XOR: result = a ^ b. Each output bit is the logical exclusive-OR of the corresponding input bits."
+    },
+    {
+      "op_code": "3'b101",
+      "mnemonic": "SLT",
+      "description": "Set Less Than: result = (a < b) ? 1'b1 : 1'b0. Performs an unsigned comparison. result[0] is 1 if a is strictly less than b; otherwise 0. Bits [WIDTH-1:1] of result are always 0 because the literal assigned is a 1-bit value zero-extended to WIDTH bits."
+    },
+    {
+      "op_code": "3'b110",
+      "mnemonic": "UNDEF_6",
+      "description": "Undefined op code. The default case drives result to all-zeros. No error or status signal is generated."
+    },
+    {
+      "op_code": "3'b111",
+      "mnemonic": "UNDEF_7",
+      "description": "Undefined op code. The default case drives result to all-zeros. No error or status signal is generated."
+    }
+  ],
+  "functional_behavior": [
+    "The module is a purely combinational (no clocks, no registers) arithmetic and logic unit parameterized by operand width WIDTH (default 8 bits).",
+    "A single always_comb block evaluates the selected operation each time any of a, b, or op changes. The result register inside the block is initialized to all-zeros at the top of the block before the case statement, ensuring a fully defined value for every branch including the default.",
+    "The case statement on op selects one of six operations (ADD, SUB, AND, OR, XOR, SLT) or falls through to the default (result = 0) for op codes 6 and 7.",
+    "The zero flag is a continuous assignment: it is asserted whenever result equals the WIDTH-bit value zero, regardless of the operation that produced that result.",
+    "The overflow flag is a continuous assignment that implements unsigned addition overflow detection: it is asserted only when op == 3'b000 (ADD) AND result < a. This works because if the true sum exceeds the WIDTH-bit range, the truncated result wraps below the value of a alone.",
+    "Subtraction, logical operations, SLT, and the two undefined codes have no corresponding overflow or carry/borrow output; any out-of-range condition for those operations is silently discarded.",
+    "All operands and results are treated as unsigned (no sign extension, no two's-complement interpretation by the RTL itself). The SLT comparison operator (<) on logic vectors is therefore an unsigned comparison."
+  ],
+  "valid_ranges": {
+    "a": "Any WIDTH-bit unsigned integer in the range [0, 2^WIDTH - 1]. No restriction per operation.",
+    "b": "Any WIDTH-bit unsigned integer in the range [0, 2^WIDTH - 1]. No restriction per operation.",
+    "op": "Defined values are 3'b000 through 3'b101. Values 3'b110 and 3'b111 are accepted without error but produce result = 0 and will assert zero.",
+    "result": "WIDTH-bit unsigned value in the range [0, 2^WIDTH - 1]. For SLT the value is either 0 or 1; upper bits are always 0.",
+    "zero": "Single-bit flag; valid values are 0 (result is non-zero) and 1 (result is zero).",
+    "overflow": "Single-bit flag; valid values are 0 (no ADD overflow or op is not ADD) and 1 (ADD overflow detected: result wrapped below a)."
+  },
+  "flag_behavior": {
+    "zero": "Asserted (1) when the combinational result output equals exactly zero (WIDTH-bit all-zeros). This includes: ADD/SUB where the mathematical result is 0 mod 2^WIDTH, AND/OR/XOR where the bitwise result is all-zeros, SLT when a >= b (result is 0), and both undefined op codes (default result is 0, so zero is always asserted for op 6 and 7).",
+    "overflow": "Asserted (1) exclusively when op == 3'b000 (ADD) and result < a. This condition is true when the unsigned sum a + b exceeds 2^WIDTH - 1 and the result wraps. Deasserted (0) for all other operations, including SUB (no borrow flag), logical ops, SLT, and undefined codes."
+  },
+  "edge_cases_to_watch": [
+    "OVERFLOW — ADD only: The overflow flag is computed only for ADD (op == 3'b000). Subtraction underflow (when b > a, producing a wrapped result) is silently ignored — there is no borrow or underflow flag for SUB. Verification must explicitly confirm that overflow stays deasserted during SUB even when a - b wraps.",
+    "SLT — 1-bit literal in WIDTH-bit result: The SLT branch assigns the 1-bit literals 1'b1 or 1'b0 to the WIDTH-bit result port. SystemVerilog zero-extends the literal, so result[WIDTH-1:1] will always be 0. If the design intent was to produce a WIDTH-bit value of 1 or 0 this is correct, but the code should be reviewed to confirm that a WIDTH-bit 1 (not just 1'b1) is the intended output, especially if WIDTH > 1.",
+    "UNDEFINED OP CODES (6 and 7): Op codes 3'b110 and 3'b111 fall through to the default case which drives result = 0. No error signal, no interrupt, and no assertion is raised. The zero flag will always be asserted for these codes. Verification must decide whether this silent-zero behavior is acceptable or whether an out-of-range op should be flagged.",
+    "UNSIGNED ARITHMETIC — no sign extension: All arithmetic (ADD, SUB, SLT) operates on unsigned logic vectors. There is no sign-extension or signed interpretation. Passing signed values (e.g., negative numbers encoded in two's complement) will produce unexpected results for SLT and overflow detection.",
+    "ZERO FLAG WHEN OP IS OUT-OF-RANGE: Because the default case forces result to all-zeros, zero will be asserted for every in-simulation occurrence of op == 3'b110 or op == 3'b111. This is a deterministic side-effect rather than a meaningful comparison result and must not be misinterpreted as a valid zero-result from an arithmetic operation.",
+    "ADD OVERFLOW EDGE — a = MAX, b = 0: When a == 2^WIDTH - 1 and b == 0, result == a and result is NOT less than a, so overflow is correctly deasserted. This boundary must be tested to ensure the overflow condition (result < a) is not spuriously asserted.",
+    "ADD OVERFLOW EDGE — a = 0, b = 0: Result is 0, zero is asserted, overflow is deasserted. A clean all-zeros case should be in the test suite.",
+    "SUB RESULT EQUALS ZERO — a == b: Result is 0 and zero is asserted. This is a valid and important boundary for the zero flag on subtraction.",
+    "SLT WITH EQUAL OPERANDS — a == b: The condition (a < b) is false, so result = 0 and zero is asserted. This must be distinguished from a true less-than result where a < b and result = 1.",
+    "COMBINATIONAL GLITCHES: Because the module is purely combinational with no registered outputs, any glitch on a, b, or op propagates immediately to result, zero, and overflow. Downstream logic that samples these outputs must be synchronized or the inputs must be stable before sampling."
+  ]
+}

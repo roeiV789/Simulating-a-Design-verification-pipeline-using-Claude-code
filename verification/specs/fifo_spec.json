@@ -1,0 +1,125 @@
+{
+  "module": "synchronous_fifo",
+  "source_file": "fifo.sv",
+  "parameters": [
+    {
+      "name": "DATA_WIDTH",
+      "default": "8",
+      "description": "Bit-width of each data word stored in and retrieved from the FIFO. Determines the width of w_data and r_data ports."
+    },
+    {
+      "name": "DEPTH",
+      "default": "16",
+      "description": "Maximum number of words the FIFO can hold simultaneously. Must be a power of 2 for pointer wrap-around arithmetic to work correctly. Also sets the width of the count output as $clog2(DEPTH)+1 bits."
+    },
+    {
+      "name": "THRESHOLD",
+      "default": "12",
+      "description": "Fill level at or above which the almost_full flag is asserted. Must satisfy 0 <= THRESHOLD <= DEPTH. Intended for back-pressure or early-warning signaling upstream."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "width": "1",
+      "description": "System clock. All sequential logic is clocked on the rising edge."
+    },
+    {
+      "name": "rst_n",
+      "direction": "input",
+      "width": "1",
+      "description": "Active-low asynchronous reset. When deasserted (logic 0), all pointers and the count register are cleared to zero regardless of clock state."
+    },
+    {
+      "name": "w_data",
+      "direction": "input",
+      "width": "DATA_WIDTH",
+      "description": "Write data bus. The value present on this bus is written to internal memory at w_ptr when w_en is asserted and the FIFO is not full."
+    },
+    {
+      "name": "w_en",
+      "direction": "input",
+      "width": "1",
+      "description": "Write enable. A write is performed on the rising clock edge when w_en=1 and full=0. Ignored (no side effect) when full=1."
+    },
+    {
+      "name": "full",
+      "direction": "output",
+      "width": "1",
+      "description": "Asserted combinationally when count equals DEPTH. Indicates no further writes can be accepted until at least one read occurs."
+    },
+    {
+      "name": "almost_full",
+      "direction": "output",
+      "width": "1",
+      "description": "Asserted combinationally when count is greater than or equal to THRESHOLD. Provides early back-pressure warning before the FIFO reaches full capacity."
+    },
+    {
+      "name": "r_data",
+      "direction": "output",
+      "width": "DATA_WIDTH",
+      "description": "Read data bus. Registered output: the word at r_ptr is captured into r_data on the rising clock edge when r_en=1 and empty=0. The output is therefore valid one cycle after r_en is asserted."
+    },
+    {
+      "name": "r_en",
+      "direction": "input",
+      "width": "1",
+      "description": "Read enable. A read is performed on the rising clock edge when r_en=1 and empty=0. Ignored (no side effect) when empty=1."
+    },
+    {
+      "name": "empty",
+      "direction": "output",
+      "width": "1",
+      "description": "Asserted combinationally when count equals zero. Indicates no valid data is available to be read."
+    },
+    {
+      "name": "count",
+      "direction": "output",
+      "width": "$clog2(DEPTH)+1",
+      "description": "Registered fill-level counter. Reflects the number of valid words currently stored in the FIFO. Ranges from 0 (empty) to DEPTH (full). Width is $clog2(DEPTH)+1 bits to represent all values from 0 to DEPTH inclusive."
+    }
+  ],
+  "clocking": {
+    "active_edge": "posedge",
+    "reset_signal": "rst_n",
+    "reset_polarity": "active_low",
+    "reset_type": "asynchronous"
+  },
+  "functional_behavior": [
+    "RESET BEHAVIOR: When rst_n is deasserted (driven low), the write pointer w_ptr, read pointer r_ptr, and fill counter count are all asynchronously cleared to zero. No memory contents are cleared; only the pointers and counter are reset. The combinational flags empty, full, and almost_full update immediately from count=0.",
+    "WRITE OPERATION: On each rising edge of clk, if w_en=1 and full=0, the word on w_data is written into mem[w_ptr] and w_ptr is incremented by 1. The write pointer wraps around naturally via unsigned arithmetic overflow when it reaches DEPTH-1 (valid only when DEPTH is a power of 2). If full=1 and w_en=1, the write is suppressed: neither mem nor w_ptr nor count changes.",
+    "READ OPERATION: On each rising edge of clk, if r_en=1 and empty=0, the word stored at mem[r_ptr] is captured into the registered output r_data and r_ptr is incremented by 1. Because r_data is a flip-flop output, the read data appears one clock cycle after r_en is asserted. The read pointer wraps around naturally via unsigned arithmetic overflow when it reaches DEPTH-1. If empty=1 and r_en=1, the read is suppressed: r_data, r_ptr, and count are unchanged.",
+    "COUNT TRACKING: The count register is updated each clock cycle based on the effective write and read enables (w_en && !full) and (r_en && !empty). Four cases are handled: write-only increments count by 1; read-only decrements count by 1; simultaneous valid write and valid read leaves count unchanged; neither asserted leaves count unchanged.",
+    "FULL FLAG: The full output is a combinational function: full = (count == DEPTH). It is asserted the cycle after a write causes count to reach DEPTH and deasserted the cycle after a read decrements count below DEPTH.",
+    "EMPTY FLAG: The empty output is a combinational function: empty = (count == 0). It is asserted the cycle after a read causes count to reach 0 and deasserted the cycle after a write increments count above 0.",
+    "ALMOST_FULL FLAG: The almost_full output is a combinational function: almost_full = (count >= THRESHOLD). It is asserted whenever the fill level meets or exceeds THRESHOLD and deasserted whenever count falls below THRESHOLD. Since count is registered, almost_full transitions one cycle after the write or read that crosses the threshold boundary.",
+    "SIMULTANEOUS READ AND WRITE: When both a valid write (w_en=1, full=0) and a valid read (r_en=1, empty=0) occur on the same rising clock edge, the data is written to mem[w_ptr], r_data captures mem[r_ptr], both w_ptr and r_ptr advance, and count remains unchanged. This is a safe, well-defined operation that maintains FIFO occupancy and enables full-throughput pipelining."
+  ],
+  "valid_ranges": {
+    "count": "Integer in the closed range [0, DEPTH]. Represented in $clog2(DEPTH)+1 bits. With default parameters: [0, 16] in 5 bits.",
+    "w_ptr": "Integer in the range [0, DEPTH-1] represented in $clog2(DEPTH) bits. Wraps from DEPTH-1 to 0 via unsigned overflow. Valid only when DEPTH is a power of 2.",
+    "r_ptr": "Integer in the range [0, DEPTH-1] represented in $clog2(DEPTH) bits. Wraps from DEPTH-1 to 0 via unsigned overflow. Valid only when DEPTH is a power of 2.",
+    "w_data": "Any DATA_WIDTH-bit value [0, 2^DATA_WIDTH - 1]. No value is treated specially by the FIFO.",
+    "THRESHOLD": "Must satisfy 1 <= THRESHOLD <= DEPTH for meaningful behavior. THRESHOLD=0 would cause almost_full to be permanently asserted. THRESHOLD>DEPTH would cause almost_full to never assert.",
+    "DEPTH": "Should be a power of 2 to ensure correct pointer wrap-around using natural binary overflow. Non-power-of-2 depths will cause w_ptr and r_ptr to wrap incorrectly, corrupting FIFO ordering.",
+    "DATA_WIDTH": "Any positive integer >= 1. Practical values are 8, 16, 32, 64."
+  },
+  "state_flags": {
+    "full": "Asserted (1) when count == DEPTH. Deasserted (0) when count < DEPTH. Purely combinational; updates in the same cycle that count changes.",
+    "empty": "Asserted (1) when count == 0. Deasserted (0) when count > 0. Purely combinational; updates in the same cycle that count changes.",
+    "almost_full": "Asserted (1) when count >= THRESHOLD. Deasserted (0) when count < THRESHOLD. Purely combinational; updates in the same cycle that count changes."
+  },
+  "edge_cases_to_watch": [
+    "WRITE-WHILE-FULL: When full=1 and w_en=1 is applied, the write is silently dropped. mem, w_ptr, and count are all unchanged. No error signal or overflow indication is generated. Verification must confirm that data is not corrupted and that w_ptr does not advance on a suppressed write.",
+    "READ-WHILE-EMPTY: When empty=1 and r_en=1 is applied, the read is silently dropped. r_data, r_ptr, and count are all unchanged. r_data retains the value from the previous read (or its reset/power-on state). Verification must confirm r_ptr does not advance and count does not underflow.",
+    "SIMULTANEOUS READ AND WRITE: When a valid write and valid read occur in the same cycle, count must remain stable (no net change), both pointers must advance by 1, and the correct data must appear on r_data after one cycle latency. This scenario is especially important to test at boundary conditions such as count=1 (FIFO with exactly one entry) and count=DEPTH-1 (one slot below full).",
+    "R_DATA LATENCY (REGISTERED OUTPUT): r_data is a flip-flop output, not a combinational read-through. The data from mem[r_ptr] appears on r_data exactly one clock cycle after r_en is asserted and empty is low. Verification must not sample r_data in the same cycle as r_en; it must wait one cycle. This also means the first read from a freshly written FIFO requires an additional cycle of pipeline latency.",
+    "ALMOST_FULL BOUNDARY TRANSITIONS: almost_full asserts when count rises from THRESHOLD-1 to THRESHOLD (write with no read) and deasserts when count falls from THRESHOLD to THRESHOLD-1 (read with no write). Verification should apply single writes and reads around the THRESHOLD value and confirm the flag toggles correctly one cycle after the count update.",
+    "ALMOST_FULL WHEN THRESHOLD EQUALS DEPTH: If THRESHOLD is set equal to DEPTH, almost_full and full will assert in the same cycle, both combinationally. Verify that neither flag interferes with the other and that write suppression (from full=1) still operates correctly.",
+    "POINTER WRAP-AROUND: w_ptr and r_ptr are $clog2(DEPTH)-1:0 wide and rely on natural unsigned overflow to wrap from DEPTH-1 back to 0. This is only correct when DEPTH is an exact power of 2. For DEPTH=16, $clog2(16)=4 bits, so pointers range [0,15] and wrap correctly. If a non-power-of-2 DEPTH were used (e.g., DEPTH=12, $clog2(12)=4 bits giving range [0,15]), pointers would not wrap at 11 and memory accesses would go out of bounds, corrupting data.",
+    "COUNT OVERFLOW/UNDERFLOW PROTECTION: The count field is $clog2(DEPTH)+1 bits wide, allowing it to represent exactly [0, DEPTH]. Since writes are gated by !full and reads by !empty, count should never exceed DEPTH or go below 0 under correct operation. However, if both full and empty were somehow asserted simultaneously (a theoretically impossible state under normal operation), the case logic would leave count unchanged, preventing runaway overflow.",
+    "RESET RECOVERY: On deassertion of rst_n (rising edge of rst_n), the FIFO starts with count=0, w_ptr=0, r_ptr=0, full=0, empty=1, and almost_full=0 (assuming THRESHOLD>0). Any data previously written to mem remains in memory but is unreachable. If rst_n is asserted mid-operation (e.g., during a write), the write in progress is abandoned and the state is cleanly reset.",
+    "SIMULTANEOUS RESET AND OPERATION: Because the reset is asynchronous, if rst_n is deasserted while clk is in the middle of a cycle (between edges), pointers and count reset immediately without waiting for the next clock edge. Verification should include glitch and metastability considerations if rst_n is not synchronized to clk in the surrounding system."
+  ]
+}

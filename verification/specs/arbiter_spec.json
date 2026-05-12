@@ -1,0 +1,69 @@
+{
+  "module": "rr_arbiter",
+  "source_file": "arbiter.sv",
+  "parameters": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "width": "1",
+      "description": "System clock. All sequential logic is clocked on the rising (posedge) edge."
+    },
+    {
+      "name": "rst_n",
+      "direction": "input",
+      "width": "1",
+      "description": "Active-low asynchronous reset. When asserted (logic 0), drives pointer and gnt to 0 immediately, independent of clk."
+    },
+    {
+      "name": "req",
+      "direction": "input",
+      "width": "4",
+      "description": "Four independent request lines, one per requester. req[i] = 1 means requester i is requesting the bus/resource. req[0] is the lowest-indexed requester; req[3] is the highest."
+    },
+    {
+      "name": "gnt",
+      "direction": "output",
+      "width": "4",
+      "description": "Four independent grant lines. gnt[i] = 1 indicates that requester i has been granted access for the current cycle. At most one bit is asserted at any time. gnt is a registered output; it changes on the posedge of clk."
+    }
+  ],
+  "clocking": {
+    "active_edge": "posedge",
+    "reset_signal": "rst_n",
+    "reset_polarity": "active_low",
+    "reset_type": "asynchronous"
+  },
+  "arbitration_scheme": {
+    "type": "round-robin",
+    "num_requesters": 4,
+    "grant_latency_cycles": 1,
+    "priority_rule": "Starting from the requester one position past the last granted requester (pointer+1 mod 4), priority descends in wrap-around order: (pointer+1)%4 > (pointer+2)%4 > (pointer+3)%4 > pointer. The requester at the current pointer index has the lowest priority and is evaluated only if no other requester is active."
+  },
+  "functional_behavior": [
+    "RESET: On the falling edge of rst_n (asynchronous), pointer is cleared to 2'b00 and gnt is cleared to 4'b0000. The module stays in this state until rst_n is de-asserted.",
+    "IDLE (no request): If all req bits are 0 on a rising clock edge, the case(1'b1) construct finds no matching arm; gnt remains 4'b0000 and pointer is unchanged.",
+    "ARBITRATION — single request: When exactly one req bit is asserted, that requester receives the grant on the next rising clock edge. pointer advances to that requester's index.",
+    "ARBITRATION — multiple simultaneous requests: Priority is evaluated in a rotating window anchored one position past the last winner. Candidate order each cycle: (pointer+1)%4, (pointer+2)%4, (pointer+3)%4, and finally pointer itself. The first matching case arm wins; lower-priority requesters receive no grant that cycle.",
+    "POINTER UPDATE: pointer is updated to the index of the winning requester on every cycle where a grant is issued. If the self-grant arm fires (req[pointer] wins), pointer retains its current value.",
+    "GRANT REGISTRATION: gnt is assigned inside an always_ff block, so the output is registered. A request asserted at time T is visible as a grant at time T+1 (one clock cycle of latency). gnt is cleared to 4'b0000 at the start of every active clock cycle before the case evaluation, ensuring grants are held for exactly one clock cycle.",
+    "MUTUAL EXCLUSION: Because only one case arm can match (case(1'b1) matches the first true branch), at most one gnt bit is ever set in a single cycle.",
+    "CASE CONSTRUCT: The design uses a priority-encoded case(1'b1) statement with expressions in the case items. Bit-selects use non-constant indices computed at run time (e.g., req[(pointer+1)%4]). This is valid SystemVerilog but may require special handling in some synthesis or formal tools."
+  ],
+  "valid_ranges": {
+    "req": "4-bit bus; any combination of 0s and 1s is valid (0x0 through 0xF). All 16 values are legal inputs.",
+    "gnt": "4-bit registered output; valid values post-reset are one-hot (4'b0001, 4'b0010, 4'b0100, 4'b1000) or all-zero (4'b0000). Multi-bit assertion is architecturally impossible.",
+    "pointer": "2-bit internal register; valid values are 2'b00, 2'b01, 2'b10, 2'b11 (0–3). Arithmetic wraps via modulo-4, so the value always stays in range."
+  },
+  "edge_cases_to_watch": [
+    "NON-CONSTANT BIT-SELECT INDEXING IN case(1'b1): The case items use run-time expressions such as req[(pointer+1)%4]. While legal SystemVerilog, some synthesis tools and formal verification tools require constant or static bit-select indices. This construct should be explicitly validated for the target toolchain; some tools may warn, mis-synthesize, or reject the design.",
+    "NO REQUEST (req == 4'b0000): No case arm fires. gnt stays 4'b0000 and pointer is not updated. The module idles correctly, but verifiers should confirm that consecutive idle cycles do not corrupt pointer state.",
+    "ALL REQUESTERS ACTIVE SIMULTANEOUSLY (req == 4'b1111): The winner is always (pointer+1)%4 because that arm is listed first and its condition is immediately true. The remaining three requesters receive no grant that cycle. After the grant, pointer advances to (pointer+1)%4, and the new round-robin window shifts, ensuring fairness over successive cycles.",
+    "SELF-GRANT LOWEST PRIORITY: The arm for req[pointer] (the requester at the current pointer index) is the last case arm evaluated. Any other active requester will preempt it. If req[pointer] is the only active requester it wins normally, but if even one other request is active the pointer-indexed requester is starved for that cycle. In pathological scenarios where other requesters never de-assert, the requester at index pointer could be indefinitely starved.",
+    "REGISTERED GRANT — ONE-CYCLE LATENCY: gnt is a flip-flop output. A request raised at the rising edge of cycle N is not visible on gnt until the rising edge of cycle N+1. Testbench sampling and protocol checks must account for this one-cycle pipeline delay.",
+    "REQUESTER HOLDS req AFTER BEING GRANTED: If a requester keeps req asserted after receiving a grant, it re-enters arbitration in the next cycle as a candidate. However, pointer has already advanced past it, so it now has the lowest effective priority (it sits at index pointer and is the last arm evaluated). It will only be re-granted if all other requesters are idle. This can cause starvation for the sticky requester if others are always present.",
+    "POINTER WRAP-AROUND BOUNDARY: When pointer == 2'b11 (3), the next priority order becomes req[0], req[1], req[2], req[3]. Modulo-4 arithmetic must wrap correctly; any synthesis or simulation tool that truncates rather than wraps 2-bit addition could produce incorrect priority ordering.",
+    "RESET-TO-NORMAL TRANSITION: After rst_n de-assertion, pointer == 0, so the first arbitration cycle evaluates priority as req[1] > req[2] > req[3] > req[0]. Requester 0 has the lowest priority immediately after reset.",
+    "SIMULTANEOUS RESET AND REQUEST: Because the reset is asynchronous, if rst_n is asserted while req lines are active, gnt is immediately cleared regardless of clk. Upon rst_n de-assertion the module resumes normal clocked arbitration; any req still asserted will be serviced on the next posedge clk."
+  ]
+}
